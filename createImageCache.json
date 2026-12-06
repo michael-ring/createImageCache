@@ -1,0 +1,54 @@
+{
+  "telescopealiases": {
+    "speedy": {
+      "TELESCOPE": [
+        "Lacerta FN1506c"
+      ]
+    },
+    "sharpy": {
+      "TELESCOPE": [
+        "SQA-55",
+        "SQA55"
+      ]
+    },
+    "slt": {
+      "TELESCOPE": [
+        "Lacerta FN510c",
+        "Lacerta FN25010c",
+        "Lacerta 250"
+      ]
+    },
+    "vst": {
+      "TELESCOPE": [
+        "Askar ACL200",
+        "Askar ACL200 F4"
+      ]
+    },
+    "cdk14": {
+      "TELESCOPE": "CDK14"
+    },
+    "rh-305": {
+      "TELESCOPE": "305"
+    },
+    "ap-175": {
+      "TELESCOPE": "AP-175"
+    },
+    "toa-150": {
+      "TELESCOPE": "TOA-150 Chile"
+    },
+    "cdk17cl": {
+      "TELESCOPE": [
+        "PW17",
+        "CDK17"
+      ],
+      "SITELAT": "-30 28 12"
+    },
+    "cdk17nm": {
+      "TELESCOPE": [
+        "PW17",
+        "CDK17"
+      ],
+      "SITELAT": "35 19 52"
+    }
+  }
+}
