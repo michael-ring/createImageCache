@@ -1,0 +1,18 @@
+{
+  "telescopealiases": {
+    "telescope1": {
+      "TELESCOPE": [
+        "Telescope name as in the image",
+        "Other name of the same telescope"
+      ]
+    },
+    "telescope2-site1": {
+      "TELESCOPE": "Shared telescope name",
+      "SITELAT": "-30 28 12"
+    },
+    "telescope2-site2": {
+      "TELESCOPE": "Shared telescope name",
+      "SITELAT": "35 19 52"
+    }
+  }
+}

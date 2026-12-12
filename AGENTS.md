@@ -34,8 +34,8 @@ steps within one image.
      methods on the test data): how the linear image is stretched. `all` writes one jpg per
      method, named `<stem>.<method>.jpg`. See "Stretching".
    - `--dry-run` (needs `--targetdir`): list the previews that would be written
-     or get new metadata, without writing anything. Only the FITS header is read,
-     and only when it is needed to find the directory.
+     or get new metadata, without writing anything. Only the FITS header is read
+     (for the `IMAGETYP` check and to find the directory), never the pixels.
    - `--detect-alias-object` (needs `--basedir`; not with `--targetdir`,
      `--dry-run` or `--download-catalogs`): print `<alias>/<object>` of the first
      FITS image whose `Telescope` (and `SiteLat`, where the configuration asks
@@ -54,11 +54,19 @@ steps within one image.
      fields stay empty. Raise it for wide-field frames that need a blind solve.
    - `--config <file>` (optional): the configuration file. Default:
      `createImageCache.json`, looked for in the directory of the program, then
-     the directory above it, then the one above that; the first one found is
-     used, and if none exists the error lists the three paths
-     (`build-all.sh` copies it into `dist/`; with `cargo run` pass
-     `--config createImageCache.json`).
+     the directory above it, then the one above that, then the per-user
+     configuration directory (`config::user_config_dir`:
+     `~/Library/Application Support/createImageCache` on macOS,
+     `%APPDATA%\createImageCache` on Windows, `$XDG_CONFIG_HOME/createImageCache`
+     or `~/.config/createImageCache` elsewhere), so a copy installed inside an
+     application bundle finds a configuration the user can edit; the first one
+     found is used, and if none exists the error lists the paths
+     (with `cargo run` pass `--config createImageCache.json`).
 
+   A leading `~` in a path argument (`~`, `~/x`, `~\x`) is replaced by the home
+   directory (`HOME`, or `USERPROFILE` on Windows), because the shell does not
+   do it for `--targetdir=~/x`, for quoted values or on Windows. `~user` is not
+   expanded. Without a home directory variable it is a usage error.
    A path argument that starts with `=` (typically `--targetdir =C:\out` with a
    space before the `=`) is a usage error with a hint, because it would
    otherwise name a directory that Windows rejects ("os error 123") when the
@@ -166,6 +174,8 @@ steps within one image.
    alias from `Telescope` and `SiteLat` and make its directory name, as
    described under "Telescope aliases". Problems are reported on stderr once per
    cause, with the number of images and one example, and make the exit code 1.
+   The alias name is also stored in the image's `Alias` field, so it ends up in
+   the embedded metadata.
 10. **Write previews.** With `--targetdir`, write the jpg of the image if it got
    a directory in step 9, as described under "Stretching", with the metadata
    structure embedded right after the jpg is encoded, or complete the metadata of
@@ -173,6 +183,9 @@ steps within one image.
    still processed.
 
 #### Deciding what an image needs
+
+Before anything else, the header of the file is read for `IMAGETYP`; bias, flat,
+dark and snapshot frames stop here (see step 2).
 
 The directory of the jpg (`<alias>/<Object>/`) depends on `Telescope`, `SiteLat`
 and `Object`. After the JSON (step 4) the tool therefore checks whether these
@@ -184,7 +197,7 @@ to supply them. Then the jpg is looked at, before any other step:
 2. **The jpg exists and its tag has every key** of the 34-field structure (a key
    whose value is `null` counts: it records that the value was looked for and
    not found): the image is up to date. Nothing else is done, no file is read
-   beyond the header lookup above.
+   beyond the header lookups above.
 3. **The jpg exists and its tag lacks keys** (an older version wrote fewer
    fields), or has no readable tag: the tag's content is put into the structure
    first, wherever the structure has no value yet. Then steps 5 to 8 run, which
@@ -202,6 +215,9 @@ files are listed as `would write:` and `would update the metadata of:`.
 file in the order they are processed. Everything else (warnings, errors, the
 preview summary, `would write:` lines of a dry run) goes to stderr. There is no
 final report. XISF files get no line, because their headers are not read yet.
+
+A frame skipped because of its `IMAGETYP` prints nothing at all, not even a
+`Working on` line, and is not counted anywhere.
 
 **`--verbose`.** After each `Working on` line, one indented line per step 5 to 8
 for that file, on stdout in the same order. A step that ran shows its time, how
@@ -489,7 +505,7 @@ marker `FF FE`), the one segment JPEG defines for arbitrary text.
   `Mpsas`.
 - Everything else is a **string**, even when it looks numeric, because it is a
   name, a time or a coordinate: `FilterName`, `ExposureStart`, `PierSide`,
-  `Telescope` (a telescope called `305` stays `"305"`), `Object`, and the
+  `Telescope` (a telescope called `305` stays `"305"`), `Alias`, `Object`, and the
   `DD MM SS` fields `SiteLat`, `SiteLong`, `ObjectRA`, `ObjectDEC`, `SolvedRA`,
   `SolvedDEC`.
 - A numeric field whose stored text is not a valid JSON number (for example
@@ -593,10 +609,13 @@ The tool must be safe to run repeatedly:
 | Path | Purpose |
 |---|---|
 | `AGENTS.md` | This file. |
+| `README.md` | Short user-facing introduction: what the tool does, options, configuration. Keep it in line with this file when options change. |
+| `.gitignore` | Ignores `target/`, `dist/`, `jpg/`, IDE and OS files. `Cargo.lock` and `test/` stay tracked. |
 | `License.md` | The tool's license (0BSD), what a distributed binary must carry, and the licenses of all crates in the build. Copied into `dist/` by `build-all.sh`. |
-| `createImageCache.json` | Configuration: `telescopealiases` (see "Telescope aliases"). Copied into `dist/` by `build-all.sh`. |
+| `createImageCache.json` | Local configuration: `telescopealiases` (see "Telescope aliases"). Not shipped in releases. |
+| `createImageCache.json.sample` | Placeholder configuration (`telescope1`, …) shipped in releases instead; it must stay a valid configuration. |
 | `test/` | Real astrophotography data (`cdk14/`, `speedy/`). Read-only input: tests must never modify it. |
-| `build-all.sh` | Builds release binaries for all four targets into `dist/` as `createImageCache-<target>[.exe]` and copies `createImageCache.json` and `License.md` next to them. |
+| `build-all.sh` | Builds release binaries for all four targets into `dist/` as `createImageCache-<target>[.exe]` and copies `createImageCache.json.sample` and `License.md` next to them. Releases are public, so they never contain the local `createImageCache.json`. |
 | `dist/`, `target/` | Build output. Git-ignored. |
 
 Each module has its own unit tests. Keep new code in the module that owns the responsibility.

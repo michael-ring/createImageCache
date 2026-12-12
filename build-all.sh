@@ -66,8 +66,8 @@ for entry in "${TARGETS[@]}"; do
     cp "$src" "$DIST_DIR/$BIN_NAME-$target$ext"
 done
 
-# The program reads its configuration from its own directory by default.
-CONFIG_FILE="createImageCache.json"
+# Releases are public: ship the placeholder sample, never the local configuration.
+CONFIG_FILE="createImageCache.json.sample"
 [ -f "$CONFIG_FILE" ] || fail "$CONFIG_FILE not found next to build-all.sh"
 cp "$CONFIG_FILE" "$DIST_DIR/$CONFIG_FILE"
 

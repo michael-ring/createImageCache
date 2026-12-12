@@ -37,7 +37,7 @@ cargo build --release
 
 `./build-all.sh` builds all four targets into `dist/`. It needs `rustup`, `zig`
 and `cargo-zigbuild` (see `AGENTS.md`, "Tools and environment"). It also copies
-`createImageCache.json` and `License.md` next to the binaries.
+`createImageCache.json.sample` and `License.md` next to the binaries.
 
 ## Usage
 
@@ -78,8 +78,12 @@ unusable, 2 for a usage error.
 
 `createImageCache.json` maps telescope names to short aliases. Each alias becomes
 the first folder level of the previews. The file is looked for next to the
-program, then in the directory above, then in the one above that. `--config`
-names a file explicitly.
+program, then in the directory above, then in the one above that, and finally
+in the per-user configuration directory: `~/Library/Application
+Support/createImageCache/` on macOS, `%APPDATA%\createImageCache\` on Windows,
+`~/.config/createImageCache/` on Linux. `--config` names a file explicitly.
+Releases contain `createImageCache.json.sample` with placeholder aliases; copy
+it to `createImageCache.json` in one of these places and edit it.
 
 ```json
 {

@@ -92,7 +92,7 @@ struct Cli {
 
     /// Configuration file with the scope aliases. Default: createImageCache.json
     /// in the directory of the program, or the directory above it, or the one
-    /// above that.
+    /// above that, or the per-user configuration directory.
     #[arg(long, value_name = "FILE", value_parser = path_argument)]
     config: Option<PathBuf>,
 }
@@ -119,16 +119,44 @@ fn main() -> ExitCode {
 /// `--targetdir =C:\out`: the `=` belongs directly after the option name, or
 /// not at all. Taken literally it names a directory `=C:` that no file system
 /// accepts, and the error only shows up when the first jpg is written.
+///
+/// A leading `~` is replaced by the home directory. The shell does that for
+/// `--targetdir ~/out` but not for `--targetdir=~/out` or a quoted value, and
+/// Windows shells never do.
 fn path_argument(value: &str) -> Result<PathBuf, String> {
     match value.strip_prefix('=') {
         Some(rest) => Err(format!(
             "the path \"{value}\" starts with '='. Write the option and the path as \
              `--option {rest}` or `--option={rest}`, without a space before the '='"
         )),
-        None => Ok(PathBuf::from(value)),
+        None => expand_home(value, home_directory().as_deref()),
     }
 }
-
+/// The user's home directory: `HOME`, or `USERPROFILE` on Windows.
+fn home_directory() -> Option<PathBuf> {
+    ["HOME", "USERPROFILE"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .find(|path| !path.as_os_str().is_empty())
+}
+/// Replaces a leading `~`, `~/` or `~\` by `home`. `~user` and a `~` anywhere
+/// else are ordinary characters of the name.
+fn expand_home(value: &str, home: Option<&std::path::Path>) -> Result<PathBuf, String> {
+    let rest = match value.strip_prefix('~') {
+        Some("") => "",
+        Some(rest) if rest.starts_with(['/', '\\']) => &rest[1..],
+        _ => return Ok(PathBuf::from(value)),
+    };
+    let home = home.ok_or_else(|| {
+        format!("cannot expand '~' in \"{value}\": the HOME environment variable is not set")
+    })?;
+    Ok(if rest.is_empty() {
+        home.to_path_buf()
+    } else {
+        home.join(rest)
+    })
+}
 /// The name of the file without its directory, for messages.
 fn file_name(path: &std::path::Path) -> String {
     path.file_name().map_or_else(
@@ -303,6 +331,25 @@ mod tests {
         assert!(parse(&["--basedir", "d", "--config", "=x"]).is_err());
     }
 
+    #[test]
+    fn a_leading_tilde_is_the_home_directory() {
+        let home = std::path::Path::new("/home/me");
+        let expand = |v: &str| expand_home(v, Some(home)).unwrap();
+        assert_eq!(expand("~"), home);
+        assert_eq!(expand("~/astro/out"), home.join("astro/out"));
+        assert_eq!(expand(r"~\astro"), home.join("astro"));
+        // Not a home reference: left as written.
+        assert_eq!(expand("~other/x"), PathBuf::from("~other/x"));
+        assert_eq!(expand("a/~/b"), PathBuf::from("a/~/b"));
+        assert_eq!(expand("/data/~x"), PathBuf::from("/data/~x"));
+        assert!(expand_home("~/x", None).unwrap_err().contains("HOME"));
+        assert_eq!(expand_home("/x", None).unwrap(), PathBuf::from("/x"));
+        // Through the parser, with the real home directory.
+        let cli = parse(&["--basedir=~/data", "--targetdir", "~"]).unwrap();
+        let home = home_directory().unwrap();
+        assert_eq!(cli.basedir, Some(home.join("data")));
+        assert_eq!(cli.targetdir, Some(home));
+    }
     #[test]
     fn the_plate_solve_timeout_defaults_to_ten_seconds_and_must_be_positive() {
         let cli = parse(&["--basedir", "/data"]).unwrap();

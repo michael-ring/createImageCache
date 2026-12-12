@@ -56,13 +56,37 @@ pub fn normalize_text(text: &str) -> String {
 }
 
 /// Where the default configuration file is looked for: the directory of the
-/// program, the directory above it and the one above that, in this order.
-fn search_paths(program_dir: &Path) -> Vec<PathBuf> {
+/// program, the directory above it and the one above that, then the per-user
+/// configuration directory (see [`user_config_dir`]), in this order.
+fn search_paths(program_dir: &Path, user_dir: Option<&Path>) -> Vec<PathBuf> {
     program_dir
         .ancestors()
         .take(3)
+        .chain(user_dir)
         .map(|dir| dir.join(CONFIG_FILE_NAME))
         .collect()
+}
+
+/// The per-user configuration directory of the tool, where an installed copy
+/// (for example inside an application bundle) finds its configuration:
+/// `~/Library/Application Support/createImageCache` on macOS,
+/// `%APPDATA%\createImageCache` on Windows and
+/// `$XDG_CONFIG_HOME/createImageCache` (default `~/.config/createImageCache`)
+/// elsewhere. `None` when the needed environment variable is not set.
+pub fn user_config_dir() -> Option<PathBuf> {
+    let var = |name: &str| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    let base = if cfg!(target_os = "macos") {
+        var("HOME").map(|home| home.join("Library").join("Application Support"))
+    } else if cfg!(windows) {
+        var("APPDATA")
+    } else {
+        var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|home| home.join(".config")))
+    };
+    base.map(|base| base.join("createImageCache"))
 }
 
 /// The first of `candidates` that is a file, or an error that lists them all.
@@ -82,14 +106,15 @@ fn first_existing(candidates: Vec<PathBuf>) -> Result<PathBuf> {
 }
 
 /// `createImageCache.json` in the directory of the running program, or else in
-/// the directory above it, or the one above that.
+/// the directory above it, or the one above that, or else in the per-user
+/// configuration directory.
 pub fn default_path() -> Result<PathBuf> {
     let exe = std::env::current_exe()
         .context("cannot find the program's own location; pass --config <FILE>")?;
     let dir = exe
         .parent()
         .context("the program has no parent directory; pass --config <FILE>")?;
-    first_existing(search_paths(dir))
+    first_existing(search_paths(dir, user_config_dir().as_deref()))
 }
 
 pub fn load(path: &Path) -> Result<Config> {
@@ -324,7 +349,9 @@ mod tests {
         let base = crate::testutil::TempDir::new("cfgsearch");
         let program = base.path().join("a").join("b").join("bin");
         std::fs::create_dir_all(&program).unwrap();
-        let paths = search_paths(&program);
+        let user = base.path().join("user");
+        std::fs::create_dir_all(&user).unwrap();
+        let paths = search_paths(&program, Some(&user));
         assert_eq!(
             paths,
             [
@@ -336,8 +363,10 @@ mod tests {
                     .parent()
                     .unwrap()
                     .join(CONFIG_FILE_NAME),
+                user.join(CONFIG_FILE_NAME),
             ]
         );
+        assert_eq!(search_paths(&program, None), paths[..3]);
         let err = format!("{:#}", first_existing(paths.clone()).unwrap_err());
         assert!(
             err.contains("not found") && err.contains("--config"),
@@ -346,7 +375,10 @@ mod tests {
         for path in &paths {
             assert!(err.contains(&path.display().to_string()), "{err}");
         }
-        // The nearest file wins; a farther one is used when nothing is nearer.
+        // The nearest file wins; a farther one is used when nothing is nearer,
+        // and the per-user file only when none is beside the program.
+        std::fs::write(&paths[3], "{}").unwrap();
+        assert_eq!(first_existing(paths.clone()).unwrap(), paths[3]);
         std::fs::write(&paths[2], "{}").unwrap();
         assert_eq!(first_existing(paths.clone()).unwrap(), paths[2]);
         std::fs::write(&paths[1], "{}").unwrap();
