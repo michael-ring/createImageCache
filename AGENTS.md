@@ -578,15 +578,28 @@ The tool must be safe to run repeatedly:
     `Nina33` gives 0.36 to 0.41, against 0.45 to 0.53 in the JSON.
   - `PSFSignalWeight` is an approximation of PixInsight's PSF Signal Weight
     (the Subframe Selector measure), built from its published structure
-    (`measure::psf_signal_weight`): the sum of the stars' PSF fluxes plus the sum
-    of their mean fluxes (flux divided by the area of the ellipse at one tenth
-    of the fitted maximum), divided by noise times background, all on the 0..1
+    (`measure::psf_signal_weight`): the sum of the stars' fluxes plus the sum of
+    their mean fluxes (flux divided by the area of the ellipse at one tenth of
+    the star's maximum), divided by noise times background, all on the 0..1
     sample scale. Flux is the summed pixels above the local background
-    (`HocusFocusStar::flux`) of every star with a fit; the noise and
-    background are the detector's own kappa-sigma values. PixInsight uses a
-    multiscale noise estimate and normalization constants it does not publish
-    (here 1). The value ranks the frames of one session against each other and
-    is **not comparable** to PixInsight's number. Empty when no star has a fit.
+    (`HocusFocusStar::flux`) of every detected star. The ellipse is a circle of
+    radius `sqrt(10^0.25 - 1) * 2.2 * HFR`: 2.2 is the median ratio of the
+    fitted Moffat sigma to the HFR over the 11,300 stars of the test frames
+    (2.29 `cdk14`, 2.11 `speedy`), so no PSF fit is needed. Noise and background
+    are the detector's own kappa-sigma values. PixInsight uses a multiscale noise
+    estimate and normalization constants it does not publish (here 1). The value
+    ranks the frames of one session against each other and is **not comparable**
+    to PixInsight's number. Against the same weight from the fitted PSF areas the
+    shortcut differs by 0.1 % (`cdk14`) and 0.9 % (`speedy`).
+- The per-star PSF fit (Moffat, for `FWHM` and `Eccentricity`) is run only when
+  one of those two fields is empty (`measure::needs_psf_fit`). The detector fits
+  one star after the other, which is about four fifths of the time of step 7
+  (4.7 s of 5.5 s for 3944 stars on the test frame; one minute on a slow
+  Windows machine). A frame whose JSON has both, as N.I.N.A.'s does, is
+  detected without the fit and takes about a quarter of the time. The fit
+  needs the detector's own bounding boxes, so it cannot be run separately on all
+  cores: a try with boxes estimated from the pixel count was slower and moved
+  `FWHM` by 15 %.
   - `DetectedStars` does not match: HocusFocus v4 finds 22 to 30 % more stars
     than the JSON on all 7 (for example 1397 against 1102). No setting tried
     closes the gap. The field is computed anyway and documented as approximate

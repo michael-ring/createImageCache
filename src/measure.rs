@@ -64,45 +64,41 @@ pub fn median(values: &[f64]) -> Option<f64> {
 /// Largest sample value, to put pixel values on the 0..1 scale.
 const SAMPLE_MAX: f64 = 65535.0;
 
-/// Radius of the fitted PSF at one tenth of its maximum, in units of the
-/// fitted sigma. The flux of PixInsight's PSF Signal Weight is measured inside
-/// this ellipse (the full width at tenth maximum, FWTM).
-fn tenth_maximum_radius(psf_type: PSFType) -> Option<f64> {
-    match psf_type {
-        // exp(-r^2 / 2 sigma^2) = 1/10
-        PSFType::Gaussian => Some((2.0 * 10.0_f64.ln()).sqrt()),
-        // (1 + r^2 / sigma^2)^-4 = 1/10
-        PSFType::Moffat4 => Some((10.0_f64.powf(0.25) - 1.0).sqrt()),
-        PSFType::None => None,
-    }
+/// Radius of a Moffat (beta 4) profile at one tenth of its maximum, in units
+/// of its sigma: (1 + r^2 / sigma^2)^-4 = 1/10. PixInsight measures the flux of
+/// its PSF Signal Weight inside the ellipse at this level (the FWTM).
+fn tenth_maximum_radius() -> f64 {
+    (10.0_f64.powf(0.25) - 1.0).sqrt()
 }
+
+/// Fitted Moffat sigma divided by the measured HFR, both in pixels. The median
+/// over the 11,300 stars of the two test cameras is 2.29 (`cdk14`) and 2.11
+/// (`speedy`), with 80 % of the stars within 0.3 of it. It gives the size of a
+/// star without fitting a PSF to it, which is what takes the time.
+const SIGMA_PER_HFR: f64 = 2.2;
 
 /// An approximation of PixInsight's PSF Signal Weight (PSFSW).
 ///
 /// PixInsight describes it as the sum of the stars' PSF fluxes plus the sum of
 /// their mean fluxes (flux per pixel of the FWTM ellipse, which rises as stars
 /// get smaller), divided by the noise times the background. This follows that
-/// structure with the detector's own numbers: the flux of every fitted star
-/// (summed pixels above the local background), the noise from the
+/// structure with the detector's own numbers: the flux of every detected star
+/// (summed pixels above the local background), the size of the ellipse from the
+/// star's HFR (see [`SIGMA_PER_HFR`]; no PSF is fitted), the noise from the
 /// detector's kappa-sigma estimate (PixInsight uses a multiscale one), and all
 /// of it on the 0..1 sample scale. PixInsight's normalization constants are
 /// not published, so they are 1 here. The value ranks the frames of one
 /// session against each other; it is not comparable to PixInsight's number.
 ///
-/// `None` when no star has a fit, or the noise or background is not positive.
+/// `None` when no star has a usable flux and size, or the noise or background
+/// is not positive.
 pub fn psf_signal_weight(result: &HocusFocusDetectionResult) -> Option<f64> {
+    let radius = tenth_maximum_radius() * SIGMA_PER_HFR;
     let (mut flux, mut mean_flux) = (0.0, 0.0);
     for star in &result.stars {
-        let Some(model) = &star.psf_model else {
-            continue;
-        };
-        let Some(radius) = tenth_maximum_radius(model.psf_type) else {
-            continue;
-        };
-        let area =
-            std::f64::consts::PI * (model.sigma_x * radius).abs() * (model.sigma_y * radius).abs();
+        let area = std::f64::consts::PI * (radius * star.hfr).powi(2);
         let star_flux = star.flux / SAMPLE_MAX;
-        if star_flux.is_finite() && star_flux > 0.0 && area > 0.0 {
+        if star_flux.is_finite() && star_flux > 0.0 && area.is_finite() && area > 0.0 {
             flux += star_flux;
             mean_flux += star_flux / area;
         }
@@ -177,10 +173,23 @@ pub fn needs_pixels(meta: &Meta) -> bool {
     COMPUTED.iter().any(|field| meta.is_empty(*field))
 }
 
-/// Detection settings: HocusFocus 4 with a Moffat PSF fit per star.
-fn detection_params() -> HocusFocusParams {
+/// Whether the PSF of every star has to be fitted: only `FWHM` and
+/// `Eccentricity` need it. The detector fits one star after the other, which is
+/// most of the time of step 7 (about four fifths on the test frames), so a frame
+/// whose JSON has both is measured without it.
+fn needs_psf_fit(meta: &Meta) -> bool {
+    meta.is_empty(Field::FWHM) || meta.is_empty(Field::Eccentricity)
+}
+
+/// Detection settings: HocusFocus 4, with a Moffat PSF fit per star when
+/// `fit_psf` is set.
+fn detection_params(fit_psf: bool) -> HocusFocusParams {
     let mut params = HocusFocusParams::v4();
-    params.psf_type = PSFType::Moffat4;
+    params.psf_type = if fit_psf {
+        PSFType::Moffat4
+    } else {
+        PSFType::None
+    };
     params
 }
 
@@ -197,7 +206,8 @@ pub fn fill_from_file(meta: &mut Meta, path: &Path) -> Result<()> {
 
     fill_adu(meta, &image.statistics());
 
-    let result = detect_stars_hocus_focus(&samples, image.width, image.height, &detection_params());
+    let params = detection_params(needs_psf_fit(meta));
+    let result = detect_stars_hocus_focus(&samples, image.width, image.height, &params);
     let scale = image
         .header_f64(FOCAL_LENGTH_KEY)
         .zip(image.header_f64(PIXEL_SIZE_KEY))
@@ -210,6 +220,7 @@ pub fn fill_from_file(meta: &mut Meta, path: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use crate::testutil::{test_data, TempDir};
+    use seiza_stars::hocus_focus_star_detection::HocusFocusStar;
 
     #[test]
     fn median_of_odd_even_and_empty() {
@@ -336,14 +347,11 @@ mod tests {
         assert!(got(Field::PSFSignalWeight) > 0.0);
     }
 
-    fn fitted_star(
-        flux: f64,
-        sigma: f64,
-    ) -> seiza_stars::hocus_focus_star_detection::HocusFocusStar {
-        use seiza_stars::PSFModel;
-        seiza_stars::hocus_focus_star_detection::HocusFocusStar {
+    /// A detected star with a flux in ADU and an HFR in pixels, without a fit.
+    fn star(flux: f64, hfr: f64) -> HocusFocusStar {
+        HocusFocusStar {
             position: (0.0, 0.0),
-            hfr: 2.0,
+            hfr,
             fwhm: 3.0,
             brightness: 0.0,
             background: 0.0,
@@ -351,25 +359,12 @@ mod tests {
             flux,
             pixel_count: 100,
             saturated: false,
-            psf_model: Some(PSFModel {
-                psf_type: PSFType::Moffat4,
-                amplitude: 1.0,
-                background: 0.0,
-                x0: 0.0,
-                y0: 0.0,
-                sigma_x: sigma,
-                sigma_y: sigma,
-                theta: 0.0,
-                r_squared: 1.0,
-                rmse: 0.0,
-                fwhm: 3.0,
-                eccentricity: 0.0,
-            }),
+            psf_model: None,
         }
     }
 
     fn detection(
-        stars: Vec<seiza_stars::hocus_focus_star_detection::HocusFocusStar>,
+        stars: Vec<HocusFocusStar>,
         noise: f64,
         background: f64,
     ) -> HocusFocusDetectionResult {
@@ -384,12 +379,12 @@ mod tests {
 
     #[test]
     fn psf_signal_weight_follows_signal_sharpness_noise_and_background() {
-        let base = detection(vec![fitted_star(6553.5, 2.0)], 65.535, 655.35);
+        let base = detection(vec![star(6553.5, 2.0)], 65.535, 655.35);
         let weight = psf_signal_weight(&base).unwrap();
         // Hand calculation on the 0..1 scale: flux 0.1, noise 0.001,
-        // background 0.01, tenth-maximum radius sqrt(10^0.25 - 1) sigma.
-        let radius_sq = 10.0_f64.powf(0.25) - 1.0;
-        let area = std::f64::consts::PI * 4.0 * radius_sq;
+        // background 0.01, ellipse radius sqrt(10^0.25 - 1) * 2.2 * HFR.
+        let radius = (10.0_f64.powf(0.25) - 1.0).sqrt() * 2.2 * 2.0;
+        let area = std::f64::consts::PI * radius * radius;
         let expected = (0.1 + 0.1 / area) / (0.001 * 0.01);
         assert!(
             (weight - expected).abs() < 1e-6 * expected,
@@ -399,23 +394,65 @@ mod tests {
         let better = |stars, noise, background| {
             psf_signal_weight(&detection(stars, noise, background)).unwrap()
         };
-        assert!(better(vec![fitted_star(13107.0, 2.0)], 65.535, 655.35) > weight);
-        assert!(better(vec![fitted_star(6553.5, 1.0)], 65.535, 655.35) > weight);
-        assert!(better(vec![fitted_star(6553.5, 2.0)], 32.0, 655.35) > weight);
-        assert!(better(vec![fitted_star(6553.5, 2.0)], 65.535, 300.0) > weight);
+        assert!(better(vec![star(13107.0, 2.0)], 65.535, 655.35) > weight);
+        assert!(better(vec![star(6553.5, 1.0)], 65.535, 655.35) > weight);
+        assert!(better(vec![star(6553.5, 2.0)], 32.0, 655.35) > weight);
+        assert!(better(vec![star(6553.5, 2.0)], 65.535, 300.0) > weight);
     }
 
     #[test]
-    fn psf_signal_weight_needs_fitted_stars_noise_and_background() {
+    fn psf_signal_weight_needs_stars_noise_and_background() {
         assert_eq!(psf_signal_weight(&detection(vec![], 1.0, 1.0)), None);
-        let star = || fitted_star(100.0, 2.0);
-        assert_eq!(psf_signal_weight(&detection(vec![star()], 0.0, 1.0)), None);
-        assert_eq!(psf_signal_weight(&detection(vec![star()], 1.0, 0.0)), None);
-        let mut unfitted = star();
-        unfitted.psf_model = None;
+        let one = || vec![star(100.0, 2.0)];
+        assert!(psf_signal_weight(&detection(one(), 1.0, 1.0)).is_some());
+        assert_eq!(psf_signal_weight(&detection(one(), 0.0, 1.0)), None);
+        assert_eq!(psf_signal_weight(&detection(one(), 1.0, 0.0)), None);
+        // A star without flux or size adds nothing.
+        let useless = vec![star(0.0, 2.0), star(100.0, 0.0), star(f64::NAN, 2.0)];
+        assert_eq!(psf_signal_weight(&detection(useless, 1.0, 1.0)), None);
+    }
+
+    #[test]
+    fn the_psf_is_fitted_only_when_fwhm_or_eccentricity_is_missing() {
+        let mut meta = Meta::default();
+        assert!(needs_psf_fit(&meta));
+        meta.set(Field::FWHM, "2.10".to_string());
+        assert!(needs_psf_fit(&meta));
+        meta.set(Field::Eccentricity, "0.50".to_string());
+        assert!(!needs_psf_fit(&meta));
+        assert_eq!(detection_params(true).psf_type, PSFType::Moffat4);
+        assert_eq!(detection_params(false).psf_type, PSFType::None);
+    }
+
+    #[test]
+    fn a_frame_with_fwhm_and_eccentricity_gets_the_weight_without_a_fit() {
+        let dir = test_data()
+            .join("cdk14")
+            .join("2026-11-29")
+            .join("NGC 2467");
+        let name = "CDK14_OIII_2750_1200.00_2026-11-30_02-09-11_-19.96\u{b0}C_.fits";
+        let mut fitted = Meta::default();
+        fill_from_file(&mut fitted, &dir.join(name)).unwrap();
+        let mut json_like = Meta::default();
+        for field in [
+            Field::ADUMin,
+            Field::ADUMax,
+            Field::ADUMean,
+            Field::ADUMedian,
+            Field::ADUStDev,
+            Field::DetectedStars,
+            Field::HFR,
+            Field::FWHM,
+            Field::Eccentricity,
+        ] {
+            json_like.set(field, fitted.get(field).unwrap().to_string());
+        }
+        fill_from_file(&mut json_like, &dir.join(name)).unwrap();
+        // Same weight with and without the fit: it does not depend on it.
         assert_eq!(
-            psf_signal_weight(&detection(vec![unfitted], 1.0, 1.0)),
-            None
+            json_like.get(Field::PSFSignalWeight),
+            fitted.get(Field::PSFSignalWeight)
         );
+        assert!(json_like.get(Field::PSFSignalWeight).is_some());
     }
 }
