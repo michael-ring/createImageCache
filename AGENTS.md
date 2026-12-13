@@ -93,7 +93,7 @@ steps within one image.
    ```
    FilterName, ExposureStart, Duration, CameraTemp,
    ADUStDev, ADUMean, ADUMedian, ADUMin, ADUMax,
-   DetectedStars, HFR, FWHM, Eccentricity,
+   DetectedStars, HFR, FWHM, Eccentricity, PSFSignalWeight,
    GuidingRMSArcSec, GuidingRMSRAArcSec, GuidingRMSDECArcSec,
    FocuserPosition, RotatorPosition, PierSide,
    Telescope, Alias, SiteLat, SiteLong,
@@ -159,9 +159,10 @@ steps within one image.
    test data the headers already carry both angles, so this step is a fallback.
 7. **Compute from pixel data.** For each FITS image that still has an empty
    field among `ADUMin`, `ADUMax`, `ADUMean`, `ADUMedian`, `ADUStDev`,
-   `DetectedStars`, `HFR`, `FWHM` or `Eccentricity`, read the pixels and compute
+   `DetectedStars`, `HFR`, `FWHM`, `Eccentricity` or `PSFSignalWeight`, read the
+   pixels and compute
    those fields, as described under "Decisions so far". Only empty fields are
-   filled, so JSON values win, and an image whose nine fields are all filled is
+   filled, so JSON values win, and an image whose ten fields are all filled is
    not opened. An image whose
    header could not be read in step 5 is skipped here.
 8. **Plate solve.** For each FITS image that has an empty `SolvedRA`,
@@ -194,7 +195,7 @@ to supply them. Then the jpg is looked at, before any other step:
 
 1. **No jpg** (for `--stretch all`: for any of the methods): steps 5 to 8 run
    for every empty field and the missing jpgs are written, each with its tag.
-2. **The jpg exists and its tag has every key** of the 34-field structure (a key
+2. **The jpg exists and its tag has every key** of the 35-field structure (a key
    whose value is `null` counts: it records that the value was looked for and
    not found): the image is up to date. Nothing else is done, no file is read
    beyond the header lookups above.
@@ -227,7 +228,7 @@ shows no time:
 Working on ATR2600M_Lacerta FN1506c_Sii_100_600.00_2025-12-07_22-50-44_0.00°C_High Conversion Gain.fits
   FITS header      0.12 ms  filled 17 fields
   Sun and Moon   skipped, nothing to fill
-  pixel data        3.37 s  filled 9 fields
+  pixel data        3.37 s  filled 10 fields
   plate solve        63 ms  filled 3 fields; hinted solve (around the position and pixel scale in the header), 600 stars found, 426 matched, rms 3.23", 1.7087"/px
 ```
 - Times are wall-clock for the step, from `Instant`: `0.30 ms`, `42 ms`,
@@ -253,7 +254,7 @@ Working on ATR2600M_Lacerta FN1506c_Sii_100_600.00_2025-12-07_22-50-44_0.00°C_H
   several seconds, up to `--platesolve-timeout`) does not look like a missing line:
   ```
     pixel data     (printed when the step starts)
-    pixel data        3.14 s  filled 9 fields     (the same line, completed)
+    pixel data        3.14 s  filled 10 fields     (the same line, completed)
   ```
   A skipped step prints its whole line at once.
 - **Step 10 is visible too.** With `--targetdir`, a frame that needs a preview
@@ -261,6 +262,9 @@ Working on ATR2600M_Lacerta FN1506c_Sii_100_600.00_2025-12-07_22-50-44_0.00°C_H
   (seconds for a 60 MP frame; before this line existed the tool looked hung after
   the last `Working on` line). With `--verbose` the line
   `  preview          1.84 s  wrote 1, updated 0, failed 0` follows.
+  With `--verbose`, a line `  saved          <complete path>` follows for every
+  jpg that was written or got complete metadata (`Event::Saved`), before the
+  `preview` line. The path is absolute, also when `--targetdir` is relative.
   `preview::apply` reports this through `Event::Started` and `Event::Finished`;
   `Finished` is also sent when the frame cannot be read. Dry runs print nothing.
 - **Up to date.** An image whose jpg is complete prints only its `Working on`
@@ -491,7 +495,7 @@ speaks the published protocol itself.
 
 ### Embedded metadata
 
-Every jpg carries the metadata structure of its image (step 3, all 34 fields as
+Every jpg carries the metadata structure of its image (step 3, all 35 fields as
 they are after steps 4 to 8) as JSON text in the JPEG comment segment (COM,
 marker `FF FE`), the one segment JPEG defines for arbitrary text.
 
@@ -500,7 +504,7 @@ marker `FF FE`), the one segment JPEG defines for arbitrary text.
 - Measured quantities are JSON **numbers**, written exactly as stored, so the
   two decimals stay: `"Duration":1200.00`, `"HFR":3.48`, `"ADUMin":381`. These
   are `Duration`, `CameraTemp`, the five `ADU*` fields, `DetectedStars`, `HFR`,
-  `FWHM`, `Eccentricity`, the three `GuidingRMS*` fields, `FocuserPosition`,
+  `FWHM`, `Eccentricity`, `PSFSignalWeight`, the three `GuidingRMS*` fields, `FocuserPosition`,
   `RotatorPosition`, `ObjectROT`, `SolvedRotation`, `CloudCover`, `SunAngle`, `MoonAngle` and
   `Mpsas`.
 - Everything else is a **string**, even when it looks numeric, because it is a
@@ -572,11 +576,22 @@ The tool must be safe to run repeatedly:
     Use the same `Moffat4` fit as for `FWHM`: it is within 0.014 of the JSON
     (Gaussian fitting is within 0.013, but would need a second fit).
     `Nina33` gives 0.36 to 0.41, against 0.45 to 0.53 in the JSON.
+  - `PSFSignalWeight` is an approximation of PixInsight's PSF Signal Weight
+    (the Subframe Selector measure), built from its published structure
+    (`measure::psf_signal_weight`): the sum of the stars' PSF fluxes plus the sum
+    of their mean fluxes (flux divided by the area of the ellipse at one tenth
+    of the fitted maximum), divided by noise times background, all on the 0..1
+    sample scale. Flux is the summed pixels above the local background
+    (`HocusFocusStar::flux`) of every star with a fit; the noise and
+    background are the detector's own kappa-sigma values. PixInsight uses a
+    multiscale noise estimate and normalization constants it does not publish
+    (here 1). The value ranks the frames of one session against each other and
+    is **not comparable** to PixInsight's number. Empty when no star has a fit.
   - `DetectedStars` does not match: HocusFocus v4 finds 22 to 30 % more stars
     than the JSON on all 7 (for example 1397 against 1102). No setting tried
     closes the gap. The field is computed anyway and documented as approximate
     until the rule is found.
-- Pixel data is read in three places only: computing the nine fields (step 7),
+- Pixel data is read in three places only: computing the ten fields (step 7),
   plate solving (step 8) and writing previews (step 10). Every other field uses
   only JSON and FITS header data.
 - `SunAngle` and `MoonAngle` are computed with `satkit` (`lpephem::sun` and
@@ -720,7 +735,7 @@ The only files the tool writes are the jpg previews (`preview.rs`).
 | `ureq` | HTTPS client for `--download-catalogs`: synchronous, `rustls` with bundled roots, 42 crates, builds for all four targets. Default features. |
 | `zstd` | Decoding the zstd transport of the catalog downloads. Already in the build through `seiza-xisf`. Without default features. |
 | `sha2` | SHA-256 of the downloaded catalogs. Already in the build. |
-| `seiza-stars` | Star detection and measurement (`DetectedStars`, `HFR`, `FWHM`, `Eccentricity`) |
+| `seiza-stars` | Star detection and measurement (`DetectedStars`, `HFR`, `FWHM`, `Eccentricity`, `PSFSignalWeight`) |
 | `satkit` | Sun and Moon positions (`SunAngle`, `MoonAngle`). Add with `--no-default-features`: the default features download data at run time. |
 | `anyhow` | Error handling |
 | `serde_json` | Reading `ImageMetaData*.json` |

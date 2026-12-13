@@ -242,6 +242,9 @@ mod tests {
                     ),
                     Progress::UpToDate => "up to date".to_string(),
                     Progress::Preview(preview::Event::Started(_)) => "preview started".to_string(),
+                    Progress::Preview(preview::Event::Saved(path)) => {
+                        format!("saved {}", path.file_name().unwrap().to_string_lossy())
+                    }
                     Progress::Preview(preview::Event::Finished { .. }) => {
                         "preview finished".to_string()
                     }
@@ -346,7 +349,8 @@ mod tests {
         assert_eq!(events.first().map(String::as_str), Some("started"));
         assert_eq!(events[1], "running 5");
         let last = events.len() - 1;
-        assert_eq!(events[last - 1], "preview started");
+        assert_eq!(events[last - 2], "preview started");
+        assert!(events[last - 1].starts_with("saved ") && events[last - 1].ends_with(".jpg"));
         assert_eq!(events[last], "preview finished");
         let jpg = walk_jpgs(target.path());
         assert_eq!(jpg.len(), 1);

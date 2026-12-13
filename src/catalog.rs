@@ -520,8 +520,8 @@ mod tests {
         assert!(by(Step::Header).filled >= 15, "{:?}", by(Step::Header));
         assert!(by(Step::Header).elapsed > std::time::Duration::ZERO);
         assert_eq!(by(Step::SunMoon).skipped, Some("nothing to fill"));
-        // No JSON for this frame, so all nine pixel fields are computed.
-        assert_eq!(by(Step::Pixels).filled, 9);
+        // No JSON for this frame, so all ten pixel fields are computed.
+        assert_eq!(by(Step::Pixels).filled, 10);
         assert_eq!(by(Step::Pixels).skipped, None);
         assert!(by(Step::Pixels).elapsed > by(Step::Header).elapsed);
         let solve = by(Step::PlateSolve);

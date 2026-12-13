@@ -157,6 +157,11 @@ fn expand_home(value: &str, home: Option<&std::path::Path>) -> Result<PathBuf, S
         home.join(rest)
     })
 }
+/// `path` made absolute, without touching the file system, so a relative
+/// `--targetdir` still shows where the jpg really is.
+fn complete_path(path: &std::path::Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
 /// The name of the file without its directory, for messages.
 fn file_name(path: &std::path::Path) -> String {
     path.file_name().map_or_else(
@@ -244,6 +249,14 @@ fn run(cli: &Cli) -> anyhow::Result<usize> {
             progress::Progress::Preview(preview::Event::Started(path)) => {
                 println!("Writing preview for {}", file_name(path));
             }
+            progress::Progress::Preview(preview::Event::Saved(path)) if cli.verbose => {
+                println!(
+                    "{}{}",
+                    progress::format_name("saved"),
+                    complete_path(path).display()
+                );
+            }
+            progress::Progress::Preview(preview::Event::Saved(_)) => {}
             progress::Progress::Preview(preview::Event::Finished {
                 elapsed,
                 written,

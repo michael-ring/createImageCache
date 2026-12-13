@@ -1,6 +1,6 @@
 [package]
 name = "createImageCache"
-version = "1.0.1"
+version = "1.1.0"
 edition = "2021"
 license = "0BSD"
 description = "Reads an astrophotography directory tree and reports metadata fields that no source could fill"

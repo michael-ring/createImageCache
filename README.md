@@ -115,13 +115,13 @@ platform's data directory. Downloads are checked against SHA-256 sums.
 
 ## Embedded metadata
 
-Each jpg carries one line of JSON in its comment segment with these 34 fields,
+Each jpg carries one line of JSON in its comment segment with these 35 fields,
 `null` where no source had a value:
 
 ```
 FilterName, ExposureStart, Duration, CameraTemp,
 ADUStDev, ADUMean, ADUMedian, ADUMin, ADUMax,
-DetectedStars, HFR, FWHM, Eccentricity,
+DetectedStars, HFR, FWHM, Eccentricity, PSFSignalWeight,
 GuidingRMSArcSec, GuidingRMSRAArcSec, GuidingRMSDECArcSec,
 FocuserPosition, RotatorPosition, PierSide,
 Telescope, Alias, SiteLat, SiteLong,

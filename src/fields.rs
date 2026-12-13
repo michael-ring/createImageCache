@@ -44,6 +44,7 @@ fields!(
     HFR,
     FWHM,
     Eccentricity,
+    PSFSignalWeight,
     GuidingRMSArcSec,
     GuidingRMSRAArcSec,
     GuidingRMSDECArcSec,
@@ -89,6 +90,7 @@ impl Field {
                 | Field::HFR
                 | Field::FWHM
                 | Field::Eccentricity
+                | Field::PSFSignalWeight
                 | Field::GuidingRMSArcSec
                 | Field::GuidingRMSRAArcSec
                 | Field::GuidingRMSDECArcSec
@@ -170,8 +172,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn has_thirty_four_fields_with_declared_names() {
-        assert_eq!(Field::ALL.len(), 34);
+    fn has_thirty_five_fields_with_declared_names() {
+        assert_eq!(Field::ALL.len(), 35);
         assert_eq!(Field::Mpsas.name(), "Mpsas");
         assert_eq!(Field::GuidingRMSDECArcSec.name(), "GuidingRMSDECArcSec");
         assert_eq!(Field::from_name("SiteLat"), Some(Field::SiteLat));
@@ -276,7 +278,7 @@ mod tests {
             .filter(|f| f.is_numeric())
             .map(|f| f.name())
             .collect();
-        assert_eq!(numeric.len(), 22, "{numeric:?}");
+        assert_eq!(numeric.len(), 23, "{numeric:?}");
         for text in [
             "FilterName",
             "ExposureStart",

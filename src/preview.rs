@@ -46,6 +46,9 @@ pub enum Event<'a> {
     /// Real work on this frame begins. Frames whose previews all exist, and
     /// dry runs, produce no events.
     Started(&'a Path),
+    /// A jpg was written, or got complete metadata. Sent once per file, after
+    /// `Started` and before `Finished`.
+    Saved(&'a Path),
     /// The work started by the matching `Started` is over, successful or not.
     Finished {
         elapsed: Duration,
@@ -259,12 +262,16 @@ pub fn apply(
     let metadata = image.meta.to_json();
     for path in &work.outdated {
         match retag(path, &metadata) {
-            Ok(()) => outcome.updated += 1,
+            Ok(()) => {
+                outcome.updated += 1;
+                observe(Event::Saved(path));
+            }
             Err(err) => outcome.errors.push(err),
         }
     }
     if !work.missing.is_empty() {
-        if let Err(err) = write_missing(targetdir, image, work.missing, &metadata, outcome) {
+        if let Err(err) = write_missing(targetdir, image, work.missing, &metadata, outcome, observe)
+        {
             outcome.errors.push(err);
         }
     }
@@ -284,6 +291,7 @@ fn write_missing(
     missing: Vec<(StretchMethod, PathBuf)>,
     metadata: &str,
     outcome: &mut Outcome,
+    observe: &mut dyn FnMut(Event),
 ) -> Result<()> {
     let preview = load_preview(&image.path)?;
     let folder = targetdir.join(&image.directory);
@@ -295,7 +303,10 @@ fn write_missing(
             .with_context(|| format!("stretching {}", image.path.display()))
             .and_then(|pixels| save_gray(&path, &pixels, preview.width, preview.height, metadata));
         match result {
-            Ok(()) => outcome.written += 1,
+            Ok(()) => {
+                outcome.written += 1;
+                observe(Event::Saved(&path));
+            }
             Err(err) => outcome.errors.push(err),
         }
     }
@@ -348,6 +359,7 @@ mod tests {
         apply(target, image, work, dry_run, outcome, &mut |event| {
             names.push(match event {
                 Event::Started(path) => format!("started {}", path.display()),
+                Event::Saved(path) => format!("saved {}", path.display()),
                 Event::Finished {
                     written,
                     updated,
@@ -443,17 +455,17 @@ mod tests {
 
         let mut first = Outcome::default();
         let events = run_one(target.path(), &image, AUTO_MTF, false, &mut first);
+        let path = output_path(target.path(), &image, AUTO_MTF, StretchMethod::AutoMtf);
         assert!(first.errors.is_empty(), "{:?}", first.errors);
         assert_eq!((first.written, first.updated, first.up_to_date), (1, 0, 0));
         assert_eq!(
             events,
             [
                 format!("started {}", image.path.display()),
+                format!("saved {}", path.display()),
                 "finished 1 0 0".to_string()
             ]
         );
-
-        let path = output_path(target.path(), &image, AUTO_MTF, StretchMethod::AutoMtf);
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(&bytes[..2], &[0xFF, 0xD8], "a JPEG starts with FF D8");
         // 6224 by 4168 is 25.9 megapixels, up to the limit: half size.
@@ -543,7 +555,7 @@ mod tests {
         });
         assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
         assert_eq!((outcome.written, outcome.updated), (0, 1));
-        assert_eq!(events, ["Started", "Finished"]);
+        assert_eq!(events, ["Started", "Saved", "Finished"]);
 
         // Same picture, complete tag, and no helper files.
         let retagged = std::fs::read(&path).unwrap();
